@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Battle Arena 3D - Full Environment</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #000; touch-action: none; user-select: none; }
+        
+        #ui { position: absolute; top: 15px; left: 15px; color: white; pointer-events: none; z-index: 10; display: none; }
+        #health-container { width: 180px; height: 15px; background: rgba(0,0,0,0.5); border: 2px solid #fff; border-radius: 8px; overflow: hidden; margin-top: 8px; }
+        #health-bar { width: 100%; height: 100%; background: #ff4444; transition: width 0.3s; }
+        #level-label { font-size: 28px; font-weight: bold; color: #00ffcc; text-shadow: 2px 2px 4px black; }
+        #mission-text { margin-top: 10px; font-size: 18px; color: #ffcc00; font-weight: bold; background: rgba(0,0,0,0.6); padding: 8px 12px; border-left: 5px solid #ffcc00; border-radius: 0 5px 5px 0; }
+        #progress-label { margin-top: 8px; font-size: 20px; color: #fff; text-shadow: 1px 1px 2px black; }
+        
+        #start-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, rgba(0,20,40,1) 0%, rgba(0,0,0,1) 100%);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 1000; color: white; text-align: center;
+        }
+        #start-screen h1 { font-size: 60px; color: #00ffcc; margin-bottom: 10px; text-shadow: 0 0 20px #00ffcc; }
+        
+        #kill-feed {
+            position: absolute; top: 15px; right: 15px; width: 220px;
+            display: flex; flex-direction: column; align-items: flex-end;
+            pointer-events: none; z-index: 15;
+        }
+        .kill-msg {
+            background: rgba(0, 0, 0, 0.7); color: #fff; padding: 5px 12px;
+            margin-bottom: 5px; border-radius: 4px; border-right: 4px solid #ff4444;
+            font-size: 14px; font-weight: bold; animation: slideIn 0.3s ease-out;
+        }
+        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+        #overlay-screen { 
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.95); padding: 40px; border-radius: 15px; color: white;
+            text-align: center; display: none; pointer-events: auto; border: 3px solid #00ffcc; z-index: 100;
+        }
+        .btn-main { 
+            padding: 15px 40px; font-size: 24px; cursor: pointer; background: #00ffcc; color: black;
+            border: none; border-radius: 10px; margin-top: 20px; font-weight: bold; text-transform: uppercase;
+        }
+
+        /* Mobile Controls */
+        #mobile-controls { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; display: none; }
+        #joystick-outer { position: absolute; bottom: 40px; left: 40px; width: 120px; height: 120px; background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.4); border-radius: 50%; pointer-events: auto; }
+        #joystick-inner { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: rgba(255,255,255,0.7); border-radius: 50%; transform: translate(-50%, -50%); }
+        #fire-btn-container { position: absolute; bottom: 40px; right: 40px; width: 100px; height: 100px; background: rgba(255, 0, 0, 0.3); border: 3px solid #ff4444; border-radius: 50%; pointer-events: auto; display: flex; justify-content: center; align-items: center; color: white; font-weight: bold; font-size: 18px; }
+
+        @media (max-width: 900px) { #mobile-controls { display: block; } }
+    </style>
+</head>
+<body>
+
+<div id="start-screen">
+    <h1>BATTLE ARENA 3D</h1>
+    <p>Classic World | 5 Elite Missions</p>
+    <button id="start-btn" class="btn-main">START GAME</button>
+</div>
+
+<div id="ui">
+    <div id="level-label">LEVEL 1</div>
+    <div id="mission-text">Missions loading...</div>
+    <div id="progress-label">Progress: 0/0</div>
+    <div id="health-container"><div id="health-bar"></div></div>
+</div>
+
+<div id="kill-feed"></div>
+
+<div id="overlay-screen">
+    <h1 id="status-title">MISSION COMPLETE</h1>
+    <p id="status-desc">Agla level taiyaar hai.</p>
+    <button id="overlay-btn" class="btn-main">PROCEED</button>
+</div>
+
+<div id="mobile-controls">
+    <div id="joystick-outer"><div id="joystick-inner"></div></div>
+    <div id="fire-btn-container">FIRE</div>
+</div>
+
+<script>
+let scene, camera, renderer, clock;
+let player, bots = [], bullets = [], staticProps = [];
+let keys = {}, mouse = new THREE.Vector2();
+let raycaster = new THREE.Raycaster();
+let plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let playerHealth = 100;
+let isGameOver = true;
+let joystick = { active: false, x: 0, y: 0 };
+let currentLevel = 1;
+const maxLevels = 5;
+let missionType = ""; 
+let missionTarget = 0;
+let currentProgress = 0;
+let wellPos = new THREE.Vector3(0, 0, -20);
+let extractionTimer = null;
+
+const bgImageUrl = 'image_a132c0.jpg';
+
+function init() {
+    scene = new THREE.Scene();
+    const loader = new THREE.TextureLoader();
+    loader.load(bgImageUrl, (t) => { t.mapping = THREE.EquirectangularReflectionMapping; scene.background = t; });
+
+    camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    clock = new THREE.Clock();
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+    sun.position.set(50, 80, 50);
+    sun.castShadow = true;
+    sun.shadow.camera.left = -100; sun.shadow.camera.right = 100;
+    sun.shadow.camera.top = 100; sun.shadow.camera.bottom = -100;
+    scene.add(sun);
+
+    const floorGeo = new THREE.PlaneGeometry(300, 300);
+    const floorMat = new THREE.MeshPhongMaterial({ color: 0x2d4c1e });
+    let floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    spawnEnvironment();
+    setupPlayer();
+    setupControls();
+
+    document.getElementById('start-btn').onclick = () => {
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('ui').style.display = 'block';
+        isGameOver = false;
+        startLevel(1);
+    };
+
+    animate();
+}
+
+function spawnEnvironment() {
+    // 1. The Well (Extraction Zone)
+    const well = new THREE.Group();
+    const wellBase = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 2, 12), new THREE.MeshPhongMaterial({color: 0x777777}));
+    wellBase.position.y = 1; well.add(wellBase);
+    const wellRoof = new THREE.Mesh(new THREE.ConeGeometry(4, 3, 4), new THREE.MeshPhongMaterial({color: 0x5d4037}));
+    wellRoof.position.y = 4.5; well.add(wellRoof);
+    well.position.copy(wellPos);
+    scene.add(well);
+    
+    const zoneRing = new THREE.Mesh(new THREE.RingGeometry(6, 6.5, 32), new THREE.MeshBasicMaterial({color: 0xffff00, side: THREE.DoubleSide, transparent: true, opacity: 0.5}));
+    zoneRing.rotation.x = -Math.PI/2; zoneRing.position.set(wellPos.x, 0.1, wellPos.z);
+    scene.add(zoneRing);
+
+    // 2. Houses
+    for(let i=0; i<4; i++){
+        const angle = (i / 4) * Math.PI * 2;
+        const x = Math.cos(angle) * 60;
+        const z = Math.sin(angle) * 60;
+        createHouse(x, z);
+    }
+
+    // 3. Trees and Stones
+    for(let i=0; i<25; i++) {
+        const rx = (Math.random()-0.5)*200;
+        const rz = (Math.random()-0.5)*200;
+        if(new THREE.Vector2(rx, rz).length() < 15) continue; // Don't block center
+        if(Math.random() > 0.3) createTree(rx, rz);
+        else createStone(rx, rz);
+    }
+}
+
+function createHouse(x, z) {
+    const house = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10), new THREE.MeshPhongMaterial({color: 0xcccccc}));
+    base.position.y = 4; base.castShadow = true; house.add(base);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(12, 2, 12), new THREE.MeshPhongMaterial({color: 0x8d6e63}));
+    roof.position.y = 8.5; roof.castShadow = true; house.add(roof);
+    house.position.set(x, 0, z);
+    scene.add(house);
+    staticProps.push(base); 
+}
+
+function createTree(x, z) {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 5), new THREE.MeshPhongMaterial({color: 0x3e2723}));
+    trunk.position.set(x, 2.5, z); trunk.castShadow = true; scene.add(trunk);
+    const leaves = new THREE.Mesh(new THREE.SphereGeometry(3, 8, 8), new THREE.MeshPhongMaterial({color: 0x1b5e20}));
+    leaves.position.set(x, 6, z); leaves.castShadow = true; scene.add(leaves);
+}
+
+function createStone(x, z) {
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.random()*1.5 + 1), new THREE.MeshPhongMaterial({color: 0x616161}));
+    stone.position.set(x, 0.5, z); stone.rotation.set(Math.random(), Math.random(), Math.random());
+    stone.castShadow = true; scene.add(stone);
+}
+
+function startLevel(level) {
+    currentLevel = level;
+    document.getElementById('level-label').innerText = `LEVEL ${currentLevel} / 5`;
+    
+    switch(level) {
+        case 1: missionType = "EXTRACT"; missionTarget = 10; document.getElementById('mission-text').innerText = "MISSION: Capture the Well zone!"; break;
+        case 2: missionType = "KILL_COUNT"; missionTarget = 10; document.getElementById('mission-text').innerText = "MISSION: Eliminate 10 bots!"; break;
+        case 3: missionType = "HUNT_ALOK"; missionTarget = 1; document.getElementById('mission-text').innerText = "MISSION: Kill BOSS ALOK!"; break;
+        case 4: missionType = "EXTRACT"; missionTarget = 15; document.getElementById('mission-text').innerText = "MISSION: Secure the territory!"; break;
+        case 5: missionType = "KILL_COUNT"; missionTarget = 20; document.getElementById('mission-text').innerText = "FINAL: Wipe them all out!"; break;
+    }
+    
+    currentProgress = 0;
+    updateUI();
+    playerHealth = 100;
+    document.getElementById('health-bar').style.width = '100%';
+    player.position.set(0, 0, 80);
+    
+    bots.forEach(b => scene.remove(b)); bots = [];
+    bullets.forEach(b => scene.remove(b)); bullets = [];
+    if(extractionTimer) clearInterval(extractionTimer);
+    spawnBotGroup(2); 
+}
+
+function createCharacter(shirt, skin, isBoss = false) {
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 0.5), new THREE.MeshPhongMaterial({ color: isBoss ? 0xff0000 : shirt }));
+    body.position.y = 1.6; body.castShadow = true; group.add(body);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshPhongMaterial({ color: skin }));
+    head.position.y = 2.45; head.castShadow = true; group.add(head);
+    const legGeo = new THREE.BoxGeometry(0.3, 1.0, 0.3);
+    group.leftLeg = new THREE.Mesh(legGeo, new THREE.MeshPhongMaterial({color: 0x111111}));
+    group.leftLeg.position.set(-0.25, 0.5, 0); group.add(group.leftLeg);
+    group.rightLeg = new THREE.Mesh(legGeo, new THREE.MeshPhongMaterial({color: 0x111111}));
+    group.rightLeg.position.set(0.25, 0.5, 0); group.add(group.rightLeg);
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 1.2), new THREE.MeshPhongMaterial({ color: 0x222222 }));
+    gun.position.set(0.6, 1.6, 0.6); group.add(gun);
+    if (isBoss) { group.scale.set(1.8, 1.8, 1.8); group.isAlok = true; group.botName = "BOSS ALOK"; }
+    else { group.botName = "BOT_" + Math.floor(Math.random() * 999); }
+    return group;
+}
+
+function setupPlayer() {
+    player = createCharacter(0x00ccff, 0xffdbac);
+    player.position.set(0, 0, 80);
+    player.lastShot = 0;
+    scene.add(player);
+}
+
+function setupControls() {
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    window.addEventListener('mousemove', e => { mouse.x = (e.clientX/window.innerWidth)*2-1; mouse.y = -(e.clientY/window.innerHeight)*2+1; });
+    window.addEventListener('mousedown', () => keys.mouseLeft = true);
+    window.addEventListener('mouseup', () => keys.mouseLeft = false);
+
+    const joyOuter = document.getElementById('joystick-outer');
+    const joyInner = document.getElementById('joystick-inner');
+    const handleTouch = (e) => {
+        e.preventDefault();
+        const t = e.touches[0];
+        const r = joyOuter.getBoundingClientRect();
+        const dx = t.clientX - (r.left + r.width/2);
+        const dy = t.clientY - (r.top + r.height/2);
+        const dist = Math.min(50, Math.sqrt(dx*dx + dy*dy));
+        const angle = Math.atan2(dy, dx);
+        joystick.x = Math.cos(angle) * (dist/50);
+        joystick.y = Math.sin(angle) * (dist/50);
+        joyInner.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+        joystick.active = true;
+    };
+    joyOuter.addEventListener('touchstart', handleTouch);
+    joyOuter.addEventListener('touchmove', handleTouch);
+    joyOuter.addEventListener('touchend', () => { joystick.active = false; joystick.x = 0; joystick.y = 0; joyInner.style.transform = `translate(-50%, -50%)`; });
+    
+    document.getElementById('fire-btn-container').addEventListener('touchstart', (e) => { e.preventDefault(); keys.mouseLeft = true; });
+    document.getElementById('fire-btn-container').addEventListener('touchend', () => { keys.mouseLeft = false; });
+}
+
+function spawnBotGroup(count) {
+    for(let i=0; i<count; i++) spawnBot(missionType === "HUNT_ALOK" && i === 0);
+}
+
+function spawnBot(isBoss) {
+    const bot = createCharacter(0x555555, 0x333333, isBoss);
+    const a = Math.random() * Math.PI * 2;
+    const d = isBoss ? 50 : 90;
+    bot.position.set(Math.cos(a)*d, 0, Math.sin(a)*d);
+    bot.health = isBoss ? 450 : 90;
+    bot.lastShot = 0;
+    scene.add(bot);
+    bots.push(bot);
+}
+
+function updatePlayer() {
+    let mx = 0, mz = 0;
+    if (joystick.active) { mx = joystick.x; mz = joystick.y; }
+    else {
+        if (keys['KeyW']) mz -= 1; if (keys['KeyS']) mz += 1;
+        if (keys['KeyA']) mx -= 1; if (keys['KeyD']) mx += 1;
+    }
+    
+    if (Math.abs(mx) > 0.01 || Math.abs(mz) > 0.01) {
+        player.position.x += mx * 0.45;
+        player.position.z += mz * 0.45;
+        player.leftLeg.rotation.x = Math.sin(Date.now()*0.015) * 0.7;
+        player.rightLeg.rotation.x = -Math.sin(Date.now()*0.015) * 0.7;
+        if (joystick.active) player.rotation.y = Math.atan2(mx, mz) + Math.PI;
+    }
+
+    if (!joystick.active) {
+        raycaster.setFromCamera(mouse, camera);
+        let pt = new THREE.Vector3();
+        raycaster.ray.intersectPlane(plane, pt);
+        player.lookAt(pt.x, player.position.y, pt.z);
+    }
+
+    if (keys.mouseLeft) {
+        const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(player.quaternion);
+        shoot(player, dir, 0x00ffcc, true);
+    }
+
+    if (missionType === "EXTRACT" && player.position.distanceTo(wellPos) < 6.5) {
+        if (!extractionTimer) extractionTimer = setInterval(() => { currentProgress++; updateUI(); if(currentProgress >= missionTarget) completeLevel(); }, 1000);
+    } else { clearInterval(extractionTimer); extractionTimer = null; }
+
+    camera.position.set(player.position.x, 55, player.position.z + 40);
+    camera.lookAt(player.position.x, 0, player.position.z);
+    plane.constant = -player.position.y - 1.6;
+}
+
+function updateBots() {
+    for (let i = bots.length - 1; i >= 0; i--) {
+        const b = bots[i];
+        const dist = b.position.distanceTo(player.position);
+        b.lookAt(player.position.x, 0, player.position.z);
+        if (dist > 18) b.position.add(player.position.clone().sub(b.position).normalize().multiplyScalar(0.2));
+        else shoot(b, player.position.clone().sub(b.position).normalize(), 0xff4444);
+
+        if (b.health <= 0) {
+            addKillMessage(b.botName);
+            if (missionType === "KILL_COUNT") { currentProgress++; updateUI(); if(currentProgress >= missionTarget) completeLevel(); }
+            else if (missionType === "HUNT_ALOK" && b.isAlok) { currentProgress = 1; updateUI(); completeLevel(); }
+            scene.remove(b); bots.splice(i, 1);
+        }
+    }
+    if (!isGameOver && bots.length < 3) spawnBot(missionType === "HUNT_ALOK" && !bots.some(b=>b.isAlok));
+}
+
+function shoot(owner, dir, color, isPlayer = false) {
+    const now = Date.now();
+    if (now - owner.lastShot < (isPlayer ? 180 : 1600)) return;
+    owner.lastShot = now;
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.35), new THREE.MeshBasicMaterial({ color: color }));
+    b.position.copy(owner.position).add(new THREE.Vector3(0, 1.6, 0));
+    b.velocity = dir.clone().normalize().multiplyScalar(1.6);
+    b.isPlayer = isPlayer; b.damage = isPlayer ? 45 : 12;
+    scene.add(b); bullets.push(b);
+}
+
+function updateBullets() {
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.position.add(b.velocity);
+        let hit = false;
+        if (b.isPlayer) {
+            for (let bot of bots) {
+                if (b.position.distanceTo(bot.position.clone().add(new THREE.Vector3(0,1.5,0))) < 2) { bot.health -= b.damage; hit = true; break; }
+            }
+        } else {
+            if (b.position.distanceTo(player.position.clone().add(new THREE.Vector3(0,1.5,0))) < 2) {
+                playerHealth -= b.damage; document.getElementById('health-bar').style.width = Math.max(0, playerHealth) + '%';
+                if (playerHealth <= 0) gameOver();
+                hit = true;
+            }
+        }
+        if (hit || b.position.length() > 350) { scene.remove(b); bullets.splice(i, 1); }
+    }
+}
+
+function addKillMessage(name) {
+    const feed = document.getElementById('kill-feed');
+    const m = document.createElement('div');
+    m.className = 'kill-msg';
+    m.innerHTML = `<span style="color:#00ffcc">YOU</span> eliminated <span style="color:#ff4444">${name}</span>`;
+    feed.appendChild(m);
+    setTimeout(() => { m.style.opacity = '0'; setTimeout(() => m.remove(), 500); }, 3000);
+}
+
+function updateUI() {
+    const l = document.getElementById('progress-label');
+    if (missionType === "EXTRACT") l.innerText = `Securing: ${currentProgress} / ${missionTarget}s`;
+    else if (missionType === "KILL_COUNT") l.innerText = `Kills: ${currentProgress} / ${missionTarget}`;
+    else l.innerText = `Target: ${currentProgress === 1 ? 'DOWN' : 'SEARCHING'}`;
+}
+
+function completeLevel() {
+    isGameOver = true;
+    const overlay = document.getElementById('overlay-screen');
+    overlay.style.display = 'block';
+    if (currentLevel >= maxLevels) {
+        document.getElementById('status-title').innerText = "WORLD CHAMPION!";
+        document.getElementById('status-desc').innerText = "All missions cleared!";
+        document.getElementById('overlay-btn').onclick = () => location.reload();
+    } else {
+        document.getElementById('status-title').innerText = "MISSION SUCCESS";
+        document.getElementById('overlay-btn').onclick = () => { overlay.style.display='none'; isGameOver=false; startLevel(currentLevel+1); };
+    }
+}
+
+function gameOver() {
+    isGameOver = true;
+    const overlay = document.getElementById('overlay-screen');
+    overlay.style.display = 'block';
+    document.getElementById('status-title').innerText = "MISSION FAILED";
+    document.getElementById('status-desc').innerText = "Bots have taken over.";
+    document.getElementById('overlay-btn').innerText = "RETRY";
+    document.getElementById('overlay-btn').onclick = () => location.reload();
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    if (!isGameOver) { updatePlayer(); updateBots(); updateBullets(); }
+    renderer.render(scene, camera);
+}
+
+window.onload = init;
+</script>
+</body>
+</html>
